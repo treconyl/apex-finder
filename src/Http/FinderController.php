@@ -310,7 +310,7 @@ class FinderController extends Controller
         $this->lib = Library::fromRequest($request);
         $real = $this->lib->real($request->input('path'));
         abort_if($real === $this->lib->base(), 422, ApexFinder::t('root_locked'));
-        $this->check($request, 'rename', $this->parentRel($real));
+        $this->checkEntry($request, 'rename', $real);
         $dir = dirname($real);
         // A file keeps its extension: renaming can never turn an image into an executable type.
         $name = is_dir($real)
@@ -343,7 +343,7 @@ class FinderController extends Controller
         $deleted = [];
         foreach ($this->paths($request) as $real) {
             abort_if($real === $this->lib->base(), 422, ApexFinder::t('root_locked'));
-            $this->check($request, 'delete', $this->parentRel($real));
+            $this->checkEntry($request, 'delete', $real);
             $rel = $this->lib->rel($real);
             $ok = is_dir($real) ? $this->lib->deleteTree($real) : @unlink($real);
             abort_unless($ok, 500, ApexFinder::t('write_failed'));
@@ -492,7 +492,7 @@ class FinderController extends Controller
         $done = [];
         foreach ($this->paths($request) as $real) {
             abort_if($real === $this->lib->base(), 422, ApexFinder::t('root_locked'));
-            $this->check($request, $action, $this->parentRel($real));
+            $this->checkEntry($request, $action, $real);
             abort_if($dest === $real || str_starts_with($dest, $real.DIRECTORY_SEPARATOR), 422, ApexFinder::t('into_itself'));
             if ($action === 'move' && dirname($real) === $dest) {
                 continue; // already there
@@ -523,6 +523,25 @@ class FinderController extends Controller
     private function check(Request $request, string $action, string $folder): void
     {
         ApexFinder::authorize($request, $action, $this->lib->scope($folder));
+    }
+
+    /** Check $action where an entry lives and, for a folder, on it and every folder below, so a parent cannot carry a protected folder away. */
+    private function checkEntry(Request $request, string $action, string $real): void
+    {
+        $this->check($request, $action, $this->parentRel($real));
+        if (is_dir($real)) {
+            $this->checkTree($request, $action, $real);
+        }
+    }
+
+    private function checkTree(Request $request, string $action, string $dir): void
+    {
+        $this->check($request, $action, $this->lib->rel($dir));
+        foreach ($this->lib->children($dir) as $f) {
+            if ($f->isDir() && ! $this->lib->isLink($f, $dir)) {
+                $this->checkTree($request, $action, $f->getPathname());
+            }
+        }
     }
 
     private function parentRel(string $real): string

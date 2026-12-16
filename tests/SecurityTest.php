@@ -194,6 +194,22 @@ class SecurityTest extends TestCase
         $this->getJson(self::API.'list')->assertOk();
     }
 
+    public function test_folder_rules_cannot_be_bypassed_through_a_parent_folder(): void
+    {
+        $this->plant('banners/a.jpg', $this->jpeg());
+        $this->plant('top/locked/b.jpg', $this->jpeg());
+        mkdir($this->img('dest'));
+        config(['apexfinder.rules' => ['images/banners*' => ['deny' => ['delete', 'rename', 'move']], 'images/top/locked' => ['deny' => ['delete', 'move']]]]);
+        $this->postJson(self::API.'delete', ['paths' => ['banners']])->assertStatus(403);
+        $this->postJson(self::API.'rename', ['path' => 'banners', 'name' => 'x'])->assertStatus(403);
+        $this->postJson(self::API.'move', ['paths' => ['banners'], 'to' => 'dest'])->assertStatus(403);
+        $this->postJson(self::API.'delete', ['paths' => ['top']])->assertStatus(403);
+        $this->postJson(self::API.'move', ['paths' => ['top'], 'to' => 'dest'])->assertStatus(403);
+        $this->assertFileExists($this->img('banners/a.jpg'));
+        $this->assertFileExists($this->img('top/locked/b.jpg'));
+        $this->postJson(self::API.'rename', ['path' => 'top', 'name' => 'top2'])->assertOk(); // rename is not denied below "top"
+    }
+
     public function test_write_routes_are_rate_limited(): void
     {
         config(['apexfinder.rate_limits.write' => 2]);
