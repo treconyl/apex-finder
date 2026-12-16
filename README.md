@@ -113,7 +113,7 @@ Recommended `php.ini`: `upload_max_filesize = 16M`, `post_max_size = 20M`. Video
 | `resources.videos.folder` | `videos` (`APEXFINDER_VIDEOS_PATH`) | mp4, webm, mov; 200 MB. |
 | `resources.files.folder` | `files` (`APEXFINDER_FILES_PATH`) | pdf, docx, xlsx, pptx, zip; 20 MB. |
 | `resources.*.types` / `max_kb` | see file | Allowed extensions with the MIME types their content must sniff as; size cap. |
-| `route.prefix` / `route.middleware` / `route.name` | `apexfinder` / `['web','auth']` / `apexfinder.` | Where it mounts and the auth/permission middleware the site plugs in. |
+| `route.prefix` / `route.middleware` / `route.name` | `apexfinder` (`APEXFINDER_PREFIX`) / `['web','auth']` / `apexfinder.` | Where it mounts and the auth/permission middleware the site plugs in. The default lets in every user of the default guard: on a site with customer accounts, set the admin middleware (or a `gate`) before deploying. |
 | `gate` | `null` (`APEXFINDER_GATE`) | Gate ability checked with `[$action, "$resource/$folder"]`. |
 | `rate_limits.read` / `write` | 600 / 300 per minute | Per user or IP. |
 | `images.max_width` / `max_height` / `quality` | 3200 / 2440 / 85 | Uploads are scaled down to fit. |
@@ -162,10 +162,10 @@ ClassicEditor.create(el, {
 </script>
 ```
 
-**Tiptap** (`dist/tiptap.js`, an ES module importing `@tiptap/core` and `@tiptap/pm/state` from your build):
+**Tiptap** (`dist/tiptap.js`, an ES module with bare `@tiptap/core` and `@tiptap/pm/state` imports, so import it from your bundler, not from a URL):
 
 ```js
-import { ApexFinder } from '/vendor/apexfinder/tiptap.js';
+import { ApexFinder } from '../../vendor/treconyl/apex-finder/dist/tiptap.js'; // path from resources/js
 new Editor({ extensions: [StarterKit, Image, ApexFinder.configure({ url: '/apexfinder', uploadUrl: '/apexfinder/api/quick-upload', csrf })] });
 editor.commands.openApexFinder(); // toolbar button; pasted/dropped images upload automatically
 ```

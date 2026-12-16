@@ -34,7 +34,8 @@ refreshes the JS/CSS after every `composer update`.
 
 ## 2. config/apexfinder.php
 
-Mount ApexFinder inside the admin area with the admin's own middleware, so the existing permission rule gates it:
+Mount ApexFinder inside the admin area with the admin's own middleware, so the existing permission rule gates it. Ship this in the
+same deploy as step 1: until it is set, the routes use the default `['web', 'auth']`, which admits any user of the default guard.
 
 ```php
 'route' => [
@@ -59,7 +60,8 @@ ApexFinder registers its own routes (`admin.apexfinder.page`, `admin.apexfinder.
 
 ## 4. CSRF exemption
 
-In `app/Http/Middleware/VerifyCsrfToken.php` remove `'ckfinder/*'` from `$except`. ApexFinder needs no exemption: its JSON calls send
+In `app/Http/Middleware/VerifyCsrfToken.php` remove `'ckfinder/*'` from `$except` (on laravel-base this class is not registered in
+`bootstrap/app.php`, so the line was already dead; delete the file if nothing else uses it). ApexFinder needs no exemption: its JSON calls send
 `X-CSRF-TOKEN`, and its quick-upload route checks Laravel's token or CKEditor 4's own double-submit token itself.
 
 ## 5. Modules/Admin/config/config.php (permissions)
