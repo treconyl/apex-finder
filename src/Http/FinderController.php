@@ -272,7 +272,8 @@ class FinderController extends Controller
             $result = ['uploaded' => 1, 'fileName' => basename($real), 'url' => $url];
             $status = 200;
         } catch (HttpException $e) {
-            [$url, $result, $status] = ['', ['uploaded' => 0, 'error' => ['message' => $e->getMessage()]], $e->getStatusCode()];
+            // CKEditor 4 replaces the message of any non-2xx answer with "HTTP error (422)": validation errors go out as 200.
+            [$url, $result, $status] = ['', ['uploaded' => 0, 'error' => ['message' => $e->getMessage()]], $e->getStatusCode() === 422 ? 200 : $e->getStatusCode()];
         }
         if (! $legacy) {
             return response()->json($result, $status);

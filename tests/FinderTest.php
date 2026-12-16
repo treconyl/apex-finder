@@ -163,7 +163,7 @@ class FinderTest extends TestCase
         $this->post(self::API.'quick-upload', ['upload' => $this->upload('Dán.png', $this->png())], ['Accept' => 'application/json'])
             ->assertOk()->assertExactJson(['uploaded' => 1, 'fileName' => 'dan.png', 'url' => 'http://localhost/storage/images/dan.png']);
         $this->post(self::API.'quick-upload?type=Images', ['upload' => $this->upload('x.pdf', '%PDF-1.4')], ['Accept' => 'application/json'])
-            ->assertStatus(422)->assertJsonPath('uploaded', 0);
+            ->assertOk()->assertJsonPath('uploaded', 0)->assertJsonPath('error.message', 'Không cho phép tải lên tệp .pdf ở đây.');
         $this->post(self::API.'quick-upload?type=Files', ['upload' => $this->upload('x.pdf', "%PDF-1.4\n%%EOF")], ['Accept' => 'application/json'])
             ->assertOk()->assertJsonPath('url', 'http://localhost/storage/files/x.pdf');
 
