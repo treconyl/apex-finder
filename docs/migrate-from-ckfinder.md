@@ -17,9 +17,17 @@ Then delete the inline `"type": "package"` repository entry for `ckfinder/ckfind
 
 ```json
 "repositories": [
-    { "type": "vcs", "url": "git@github.com:treconyl/apex-finder.git" }
-]
+    { "type": "vcs", "url": "git@github.com:treconyl/apex-finder.git", "no-api": true }
+],
+"config": {
+    "preferred-install": { "treconyl/apex-*": "source", "*": "dist" }
+}
 ```
+
+The repo is private: `no-api` plus `source` makes Composer clone it over Git (your SSH key) instead of downloading a GitHub zipball,
+which needs a token and fails with a 404 without one. A Docker container has no SSH key, so run `composer install` on the host, or pass
+a real GitHub token as `COMPOSER_AUTH='{"github-oauth":{"github.com":"<token>"}}'` (an empty token breaks every GitHub download).
+Removing CKFinder also drops its AWS, Azure, Dropbox and FTP flysystem dependencies (14 packages on laravel-base).
 
 ```bash
 composer require treconyl/apex-finder
@@ -61,7 +69,7 @@ ApexFinder registers its own routes (`admin.apexfinder.page`, `admin.apexfinder.
 ## 4. CSRF exemption
 
 In `app/Http/Middleware/VerifyCsrfToken.php` remove `'ckfinder/*'` from `$except` (on laravel-base this class is not registered in
-`bootstrap/app.php`, so the line was already dead; delete the file if nothing else uses it). ApexFinder needs no exemption: its JSON calls send
+`bootstrap/app.php`, so the line was already dead; laravel-base deletes the file). ApexFinder needs no exemption: its JSON calls send
 `X-CSRF-TOKEN`, and its quick-upload route checks Laravel's token or CKEditor 4's own double-submit token itself.
 
 ## 5. Modules/Admin/config/config.php (permissions)
@@ -76,24 +84,29 @@ In `app/Http/Middleware/VerifyCsrfToken.php` remove `'ckfinder/*'` from `$except
 
 (`AuthorizeAdminPermission` strips the `admin.` prefix, so the names are `apexfinder.page`, `apexfinder.list`, ...)
 
-## 6. The six editor views
+## 6. The seven editor views
 
-`Modules/Admin/resources/views/{category,page,post,product,qa,recruitment}/create-edit.blade.php` (product has two editors).
-Replace the six `filebrowser*` lines in each `CKEDITOR.replace(...)` with:
+`Modules/Admin/resources/views/{category,contact,page,post,product,qa,recruitment}/create-edit.blade.php` (product has two editors,
+so eight in all). Replace the six `filebrowser*` lines in each `CKEDITOR.replace(...)` with:
 
 ```js
 filebrowserBrowseUrl: '{{ route('admin.apexfinder.page', ['type' => 'files']) }}',
 filebrowserImageBrowseUrl: '{{ route('admin.apexfinder.page', ['type' => 'images']) }}',
 filebrowserUploadUrl: '{{ route('admin.apexfinder.quick-upload', ['type' => 'files']) }}',
-filebrowserImageUploadUrl: '{{ route('admin.apexfinder.quick-upload', ['type' => 'images']) }}',
+filebrowserImageUploadUrl: '{{ route('admin.apexfinder.quick-upload', ['type' => 'images']) }}'
+```
+
+The `filebrowserFlash*` lines are dropped (Flash is gone). laravel-base's CKEditor 4 build has no `uploadimage` plugin, so paste and
+drag-and-drop upload into the editor stay off. If a site's build has it, also add:
+
+```js
 uploadUrl: '{{ route('admin.apexfinder.quick-upload', ['type' => 'images', 'responseType' => 'json']) }}',
 fileTools_requestHeaders: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
 ```
 
-The `filebrowserFlash*` lines are dropped (Flash is gone). `uploadUrl` makes paste and drag-and-drop of images work when the
-`uploadimage` plugin is loaded.
-
 ## 7. Featured-image inputs (if any)
+
+laravel-base's featured image (`x-admin::form.image`) is a plain file input posted with the form, not CKFinder: leave it as is.
 
 A view that used `CKFinder.popup(...)` / `selectActionFunction` for an image field uses the popup helper instead:
 
@@ -127,4 +140,4 @@ php artisan test
 ```
 
 Then in the admin: open a post, click the image button -> Browse server -> ApexFinder opens; pick an image -> it is inserted;
-use the Upload tab; paste an image into the editor.
+use the Upload tab. Update any test that hit `admin.ckfinder_connector` (laravel-base: `AdminAuthorizationTest`).
