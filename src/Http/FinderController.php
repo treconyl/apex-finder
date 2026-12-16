@@ -317,7 +317,9 @@ class FinderController extends Controller
             ? $this->lib->folderName($request->input('name'))
             : $this->lib->fileName($request->input('name'), Str::lower(pathinfo($real, PATHINFO_EXTENSION)));
         if ($name !== basename($real)) {
-            abort_if(file_exists($dir.DIRECTORY_SEPARATOR.$name) && strcasecmp($name, basename($real)) !== 0, 422, ApexFinder::t('exists'));
+            // The exact-name scan matters on case-sensitive disks: "Logo.jpg" -> "logo.jpg" must not replace another "logo.jpg".
+            $taken = in_array($name, scandir($dir) ?: [], true) || (file_exists($dir.DIRECTORY_SEPARATOR.$name) && strcasecmp($name, basename($real)) !== 0);
+            abort_if($taken, 422, ApexFinder::t('exists'));
             abort_unless(@rename($real, $dir.DIRECTORY_SEPARATOR.$name), 500, ApexFinder::t('write_failed'));
         }
         $new = $dir.DIRECTORY_SEPARATOR.$name;

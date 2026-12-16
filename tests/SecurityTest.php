@@ -65,6 +65,23 @@ class SecurityTest extends TestCase
         $this->assertNotNull($res);
     }
 
+    public function test_rename_never_replaces_a_file_that_differs_only_in_case(): void
+    {
+        // Production disks are case-sensitive: old CKFinder uploads such as "Logo.jpg" can sit next to "logo.jpg".
+        mkdir($this->img('cs'), 0777, true);
+        if (PHP_OS_FAMILY === 'Windows') {
+            exec('fsutil file setCaseSensitiveInfo '.escapeshellarg($this->img('cs')).' enable', $o, $rc);
+        }
+        $this->plant('cs/Logo.jpg', $this->jpeg(10, 10));
+        $this->plant('cs/logo.jpg', $this->jpeg(20, 20));
+        if (count(array_diff(scandir($this->img('cs')), ['.', '..'])) !== 2) {
+            $this->markTestSkipped('This disk is not case-sensitive.');
+        }
+        $this->postJson(self::API.'rename', ['path' => 'cs/Logo.jpg', 'name' => 'logo'])->assertStatus(422);
+        $this->assertSame([20, 20], array_slice(getimagesize($this->img('cs/logo.jpg')), 0, 2));
+        $this->assertFileExists($this->img('cs/Logo.jpg'));
+    }
+
     public function test_symlink_escape_is_refused(): void
     {
         mkdir($this->img('box'), 0777, true);
