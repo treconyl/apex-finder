@@ -23,6 +23,7 @@ return [
     'root_missing' => 'Could not create the library folder. Check that the storage folder is writable.',
     'too_big' => 'The file is larger than allowed (:max).',
     'too_many' => 'Upload at most 50 files at a time.',
+    'no_memory' => 'The image is too large for this server to process; upload a smaller one or raise memory_limit.',
     'too_many_pixels' => 'The image is too large to process (40 megapixels at most).',
     'type_not_allowed' => '.:ext files cannot be uploaded here.',
     'upload_failed' => 'The upload failed. Please try again.',

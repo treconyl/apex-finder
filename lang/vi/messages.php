@@ -23,6 +23,7 @@ return [
     'root_missing' => 'Không tạo được thư mục thư viện. Hãy kiểm tra quyền ghi của thư mục storage.',
     'too_big' => 'Tệp vượt quá dung lượng cho phép (:max).',
     'too_many' => 'Mỗi lần chỉ tải lên tối đa 50 tệp.',
+    'no_memory' => 'Ảnh quá lớn so với bộ nhớ của máy chủ; hãy dùng ảnh nhỏ hơn hoặc tăng memory_limit.',
     'too_many_pixels' => 'Ảnh quá lớn để xử lý (tối đa 40 triệu điểm ảnh).',
     'type_not_allowed' => 'Không cho phép tải lên tệp .:ext ở đây.',
     'upload_failed' => 'Tải lên thất bại. Vui lòng thử lại.',

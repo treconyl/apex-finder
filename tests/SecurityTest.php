@@ -129,6 +129,29 @@ class SecurityTest extends TestCase
         $this->post(self::API.'upload', ['file' => $this->upload('xxe.svg', $xxe)], ['Accept' => 'application/json'])->assertStatus(422);
     }
 
+    public function test_image_bigger_than_memory_limit_is_refused_not_fatal(): void
+    {
+        // 36 MP (under the 40 MP cap) in ~100 KB: decoding needs ~180 MB, more than a 128M memory_limit. Built row by row.
+        [$w, $h] = [6000, 6000];
+        $z = deflate_init(ZLIB_ENCODING_DEFLATE);
+        $idat = '';
+        $row = str_repeat("\0", $w * 3 + 1);
+        for ($y = 0; $y < $h; $y++) {
+            $idat .= deflate_add($z, $row, ZLIB_NO_FLUSH);
+        }
+        $idat .= deflate_add($z, '', ZLIB_FINISH);
+        $chunk = fn (string $type, string $data) => pack('N', strlen($data)).$type.$data.pack('N', crc32($type.$data));
+        $png = "\x89PNG\r\n\x1a\n".$chunk('IHDR', pack('NNCCCCC', $w, $h, 8, 2, 0, 0, 0)).$chunk('IDAT', $idat).$chunk('IEND', '');
+
+        $old = ini_set('memory_limit', '128M');
+        try {
+            $this->post(self::API.'upload', ['file' => $this->upload('bomb.png', $png)], ['Accept' => 'application/json'])->assertStatus(422);
+        } finally {
+            ini_set('memory_limit', $old);
+        }
+        $this->assertSame(['.', '..'], scandir($this->img()));
+    }
+
     public function test_non_images_disguised_as_images_are_refused(): void
     {
         $cases = [

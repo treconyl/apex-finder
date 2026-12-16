@@ -17,6 +17,7 @@ final class Images
         $info = @getimagesize($path);
         abort_unless($info && $info[0] > 0 && $info[1] > 0, 422, ApexFinder::t('not_image'));
         abort_if($info[0] * $info[1] > self::MAX_PIXELS, 422, ApexFinder::t('too_many_pixels'));
+        self::room($info[0], $info[1]);
         $img = @imagecreatefromstring((string) file_get_contents($path));
         abort_unless($img instanceof GdImage, 422, ApexFinder::t('not_image'));
 
@@ -34,6 +35,7 @@ final class Images
     /** Degrees counter-clockwise, as GD counts. */
     public static function rotate(GdImage $img, int $angle): GdImage
     {
+        self::room(imagesx($img), imagesy($img));
         $out = imagerotate($img, $angle, imagecolorallocatealpha($img, 0, 0, 0, 127));
         abort_unless($out instanceof GdImage, 500, ApexFinder::t('edit_failed'));
         imagealphablending($out, false);
@@ -50,6 +52,7 @@ final class Images
         $y = max(0, min($y, $ih - 1));
         $w = max(1, min($w, $iw - $x));
         $h = max(1, min($h, $ih - $y));
+        self::room($w, $h);
         $out = imagecrop($img, ['x' => $x, 'y' => $y, 'width' => $w, 'height' => $h]);
         abort_unless($out instanceof GdImage, 500, ApexFinder::t('edit_failed'));
 
@@ -58,10 +61,12 @@ final class Images
 
     public static function resize(GdImage $img, int $w, int $h): GdImage
     {
+        self::room($w, $h);
         $out = imagecreatetruecolor(max(1, $w), max(1, $h));
         imagealphablending($out, false);
         imagesavealpha($out, true);
-        imagefill($out, 0, 0, imagecolorallocatealpha($out, 0, 0, 0, 127));
+        // imagefilledrectangle, not imagefill: flood fill allocates a second image-sized buffer.
+        imagefilledrectangle($out, 0, 0, $w - 1, $h - 1, imagecolorallocatealpha($out, 0, 0, 0, 127));
         imagecopyresampled($out, $img, 0, 0, 0, 0, $w, $h, imagesx($img), imagesy($img));
 
         return $out;
@@ -75,6 +80,13 @@ final class Images
         $scale = min(1, $maxW ? $maxW / $w : 1, $maxH ? $maxH / $h : 1);
 
         return $scale < 1 ? self::resize($img, max(1, (int) round($w * $scale)), max(1, (int) round($h * $scale))) : $img;
+    }
+
+    /** Refuse a new $w x $h image that would not fit in memory_limit: running out is a fatal error no handler can answer. */
+    private static function room(int $w, int $h): void
+    {
+        $limit = Library::iniBytes((string) ini_get('memory_limit'));
+        abort_if($limit > 0 && memory_get_usage(true) + $w * $h * 5 > $limit, 422, ApexFinder::t('no_memory'));
     }
 
     /** Encode to $ext and write atomically (temp file + rename), so a failed write never leaves half a file. */
@@ -99,8 +111,9 @@ final class Images
     /** JPEG has no alpha: paint transparent pixels white instead of black. */
     private static function flatten(GdImage $img): GdImage
     {
+        self::room(imagesx($img), imagesy($img));
         $out = imagecreatetruecolor(imagesx($img), imagesy($img));
-        imagefill($out, 0, 0, imagecolorallocate($out, 255, 255, 255));
+        imagefilledrectangle($out, 0, 0, imagesx($img) - 1, imagesy($img) - 1, imagecolorallocate($out, 255, 255, 255));
         imagecopy($out, $img, 0, 0, 0, 0, imagesx($img), imagesy($img));
 
         return $out;
