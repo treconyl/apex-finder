@@ -6,11 +6,15 @@
     <meta name="robots" content="noindex, nofollow">
     <title>ApexFinder</title>
     <link rel="stylesheet" href="{{ $asset('apexfinder.css') }}">
-    {{-- Apply the saved theme before first paint so dark mode does not flash. --}}
+    {{-- Dark mode follows the system, before first paint so it does not flash; a host can force it with ?theme=light|dark. --}}
     <script>
         (function () {
-            var t = localStorage.getItem('apexfinder.theme');
-            if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('af-dark');
+            var forced = new URLSearchParams(location.search).get('theme');
+            if (forced !== 'light' && forced !== 'dark') forced = null;
+            var m = matchMedia('(prefers-color-scheme: dark)');
+            var apply = function () { document.documentElement.classList.toggle('af-dark', forced ? forced === 'dark' : m.matches); };
+            apply();
+            if (!forced && m.addEventListener) m.addEventListener('change', apply);
         })();
     </script>
 </head>

@@ -17,12 +17,12 @@ A self-hosted file and image manager for Laravel, part of the **Apex SEO Master*
 ### Tính năng
 
 - Ba khu vực riêng: **Hình ảnh** (`images/`), **Video** (`videos/`), **Tệp** (`files/`), đúng các thư mục CKFinder đã dùng, nên ảnh cũ hiện ra ngay, không cần chuyển dữ liệu.
-- Cây thư mục, đường dẫn, xem dạng lưới hoặc danh sách, tìm kiếm (cả thư mục con, không cần gõ dấu), sắp xếp.
+- Thư mục con, đường dẫn, xem dạng lưới hoặc danh sách, tìm kiếm (cả thư mục con, không cần gõ dấu), sắp xếp.
 - Chọn nhiều tệp (Ctrl, Shift), phím tắt, menu chuột phải, kéo thả để tải lên hoặc chuyển thư mục.
 - Tải lên nhiều tệp có thanh tiến trình; video và tệp lớn được chia nhỏ, nên không vướng giới hạn của PHP.
 - Ảnh được mã hoá lại khi tải lên (xoá mã độc ẩn), tự thu nhỏ ảnh quá lớn, tuỳ chọn đổi sang WebP.
 - Sửa ảnh: cắt, xoay, đổi kích thước; lưu thành ảnh mới hoặc ghi đè.
-- Khung xem trước, sao chép đường dẫn, sáng/tối, dùng được trên điện thoại.
+- Thông tin tệp hiện khi chọn một tệp, sao chép đường dẫn; Enter để chọn, Esc để huỷ; sáng/tối theo hệ điều hành (ép bằng `?theme=light` hoặc `?theme=dark` trên đường dẫn); dùng được trên điện thoại.
 - Chế độ chọn ảnh cho CKEditor 4, CKEditor 5, Tiptap và ô nhập ảnh đại diện.
 
 ### Yêu cầu
@@ -72,12 +72,12 @@ Xem phần [Security](#security).
 ### Features
 
 - Three sections: **Images** (`images/`), **Videos** (`videos/`), **Files** (`files/`), the same folders CKFinder used, so existing content shows up with no migration.
-- Folder tree, breadcrumb, grid/list view, recursive accent-insensitive search, sorting.
+- Subfolders, breadcrumb, grid/list view, recursive accent-insensitive search, sorting.
 - Multi-select (Ctrl, Shift), keyboard navigation, context menu, drag and drop to upload or to move.
 - Multi-file uploads with progress; videos and big files upload in chunks, so PHP's limits only cap one chunk.
 - Images are re-encoded on upload (strips hidden payloads), scaled down when too large, optionally converted to WebP.
 - Image editor: crop, rotate, resize; save as a new file or overwrite.
-- Preview panel, copy URL, light/dark theme, responsive, keyboard and screen-reader friendly.
+- File details while one file is selected, copy URL; Enter chooses, Esc cancels; light/dark follows the OS (force it with `?theme=light` or `?theme=dark` on the URL); responsive, keyboard and screen-reader friendly.
 - Picker mode for CKEditor 4, CKEditor 5, Tiptap and plain image inputs.
 
 ### Requirements

@@ -4,6 +4,7 @@
   import Icon from './lib/Icon.svelte';
   import Tree from './lib/Tree.svelte';
   import Editor from './lib/Editor.svelte';
+  import Logo from './lib/Logo.svelte';
   import { createApi } from './lib/api.js';
   import { makeT, formatBytes, formatDate } from './lib/i18n.js';
   import { returnPick } from './lib/pick.js';
@@ -32,7 +33,6 @@
   let sort = $state(lsGet('apexfinder.sort') || 'date');
   let order = $state(lsGet('apexfinder.order') || 'desc');
   let view = $state(lsGet('apexfinder.view') || 'grid');
-  let dark = $state(document.documentElement.classList.contains('af-dark'));
   let folders = $state([]);
   let files = $state([]);
   let meta = $state(null);
@@ -41,15 +41,12 @@
   let loading = $state(true);
   let loadingMore = $state(false);
   let loadError = $state('');
-  let drawer = $state(false);
-  let sheetHidden = $state(false);
   let dropping = $state(false);
   let dragDepth = 0;
   let menu = $state(null);
   let dialog = $state(null);
   let toasts = $state([]);
   let uploads = $state([]);
-  let uploadsOpen = $state(false);
   let focusIdx = $state(0);
   let anchor = -1;
   let gridEl = $state();
@@ -68,7 +65,6 @@
 
   // ---- tree ----------------------------------------------------------------------------------------------
   let kids = $state({});
-  let open = $state({});
   let open2 = $state({});
 
   async function loadKids(res, path) {
@@ -83,15 +79,6 @@
     if (path === '' || kids[k]) loadKids(resource, path);
   }
   const canDrop = (res, e) => res === resource && (isInternal(e) || hasFiles(e));
-  const ctx = {
-    get kids() { return kids; },
-    get open() { return open; },
-    isCurrent: (res, path) => res === resource && path === folder,
-    select: (res, path) => go(res, path),
-    toggle: (res, path) => { const k = `${res}|${path}`; open[k] = !open[k]; if (open[k] && !kids[k]) loadKids(res, path); },
-    canDrop,
-    drop: (res, path, e) => dropOn(res, path, e),
-  };
   // Folder picker for "move to / copy to": same folder cache, its own expanded state.
   const ctx2 = {
     get kids() { return kids; },
@@ -138,15 +125,6 @@
     }
     folder = path;
     q = qInput = '';
-    drawer = false;
-    // Keep the tree in step with where we are.
-    const parts = path ? path.split('/') : [];
-    parts.forEach((_, i) => {
-      const p = parts.slice(0, i + 1).join('/');
-      const k = `${res}|${parentOf(p)}`;
-      if (i > 0 || parentOf(p) !== '') open[k] = true;
-      if (!kids[k]) loadKids(res, parentOf(p));
-    });
     load();
   }
 
@@ -157,6 +135,8 @@
     searchTimer = setTimeout(() => { q = qInput.trim(); load(); }, 300);
   }
 
+  // One control for field and direction: "date-desc", "name-asc", ...
+  const SORTS = [['date', 'desc', 'sortNewest'], ['date', 'asc', 'sortOldest'], ['name', 'asc', 'sortNameAsc'], ['name', 'desc', 'sortNameDesc'], ['size', 'desc', 'sortLargest'], ['size', 'asc', 'sortSmallest']];
   function setSort(s, o = order) {
     sort = s;
     order = o;
@@ -167,11 +147,6 @@
   function setView(v) {
     view = v;
     lsSet('apexfinder.view', v);
-  }
-  function toggleTheme() {
-    dark = !dark;
-    document.documentElement.classList.toggle('af-dark', dark);
-    lsSet('apexfinder.theme', dark ? 'dark' : 'light');
   }
 
   $effect(() => {
@@ -199,7 +174,6 @@
   }
   function clickItem(e, i) {
     focusIdx = i;
-    sheetHidden = false;
     if (e.shiftKey && anchor >= 0) selectRange(anchor, i, e.ctrlKey || e.metaKey);
     else if (e.ctrlKey || e.metaKey) {
       const p = items[i].path;
@@ -246,18 +220,34 @@
       anchor = focusIdx;
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      activate(items[focusIdx]);
+      // On a file in the picker, Enter chooses the whole selection, not just the focused tile.
+      if (cfg.picker && pickable.length && items[focusIdx].type === 'file') choose();
+      else activate(items[focusIdx]);
     } else if (e.key === 'Delete' && selected.size && can.delete) askDelete();
     else if (e.key === 'F2' && one && can.rename) askRename(one);
     else if (mod && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       items.forEach((i) => selected.add(i.path));
-    } else if (e.key === 'Escape' && !menu) selected.clear();
+    } else if (e.key === 'Escape' && !menu) {
+      e.preventDefault();
+      if (selected.size) selected.clear();
+      else if (cfg.picker && !uploads.length) window.close();
+    }
     else if (e.key === 'Backspace' && folder) go(resource, parentOf(folder));
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault();
       const r = itemEl(focusIdx)?.getBoundingClientRect();
       if (r) openMenu(r.left + 24, r.top + 24, focusIdx);
+    }
+  }
+
+  /** Window-level keys the grid did not take: Enter chooses, Esc clears the selection, then closes the picker. */
+  function winKey(e) {
+    if (e.defaultPrevented || dialog || menu || e.target.closest?.('input, textarea, select')) return;
+    if (e.key === 'Enter' && cfg.picker && pickable.length && !e.target.closest?.('button, a, [role="option"]')) { e.preventDefault(); choose(); }
+    else if (e.key === 'Escape') {
+      if (selected.size) selected.clear();
+      else if (cfg.picker && !uploads.length) window.close();
     }
   }
 
@@ -430,38 +420,51 @@
     for (const f of list) {
       const ext = f.name.includes('.') ? f.name.split('.').pop().toLowerCase() : '';
       const error = !types.includes(ext) ? t('typeNotAllowed', { ext: ext || '?' }) : f.size > resCfg.maxBytes ? t('tooBig', { max: fmt(resCfg.maxBytes) }) : '';
-      uploads.push({ id: `${Date.now()}-${Math.random()}`, file: f, name: f.name, folder: target, res: resource, progress: 0, status: error ? 'error' : 'wait', error });
+      if (error) toast(`${f.name}: ${error}`, 'err');
+      else uploads.push({ file: f, folder: target, res: resource, progress: 0, status: 'wait' });
     }
-    uploadsOpen = true;
     pump();
   }
   async function pump() {
     if (pumping) return;
     pumping = true;
     let u;
-    let touched = false;
+    const landed = [];
+    let ok = 0;
     while ((u = uploads.find((x) => x.status === 'wait'))) {
       u.status = 'run';
       try {
-        await api.upload(u.res, u.folder, u.file, (p) => (u.progress = Math.min(1, p)));
-        u.status = 'done';
-        u.progress = 1;
-        touched ||= u.res === resource && u.folder === folder;
+        const f = await api.upload(u.res, u.folder, u.file, (p) => (u.progress = Math.min(1, p)));
+        ok++;
+        if (u.res === resource && u.folder === folder && f?.path) landed.push(f.path);
       } catch (e) {
-        u.status = 'error';
-        u.error = e.message;
+        toast(`${u.file.name}: ${e.message}`, 'err');
       }
+      u.status = 'done';
+      u.progress = 1;
     }
     pumping = false;
-    const done = uploads.filter((x) => x.status === 'done').length;
-    if (done) toast(t('uploadsDone', { n: done }));
-    if (touched) load();
+    uploads = [];
+    if (!landed.length) {
+      // Landed somewhere not on screen (a subfolder tile, or we navigated away): say so.
+      if (ok) toast(t('uploadsDone', { n: ok }));
+      return;
+    }
+    // Reload and select what just arrived (only what the reloaded page shows), so "Choose" is one click away.
+    await load();
+    const shown = landed.filter((p) => items.some((x) => x.path === p));
+    if (!shown.length) { toast(t('uploadsDone', { n: ok })); return; }
+    selected.clear();
+    (cfg.picker && !cfg.multiple ? shown.slice(0, 1) : shown).forEach((p) => selected.add(p));
+    const i = items.findIndex((x) => x.path === shown[0]);
+    if (i >= 0) { focusIdx = anchor = i; focusItem(i); }
   }
-  const upDone = $derived(uploads.filter((u) => u.status === 'done' || u.status === 'error').length);
-  function clearUploads() {
-    uploads = uploads.filter((u) => u.status === 'wait' || u.status === 'run');
-    uploadsOpen = uploads.length > 0;
-  }
+  // One progress figure for the whole batch, weighted by bytes.
+  const upProgress = $derived.by(() => {
+    const total = uploads.reduce((s, u) => s + u.file.size, 0);
+    return total ? uploads.reduce((s, u) => s + u.file.size * u.progress, 0) / total : 0;
+  });
+  const upDone = $derived(uploads.filter((u) => u.status === 'done').length);
 
   // ---- toasts & clipboard --------------------------------------------------------------------------------
   function toast(msg, kind = 'ok') {
@@ -488,113 +491,67 @@
   const hint = $derived(t('uploadHint', { types: types.map((x) => x.toUpperCase()).join(', '), max: fmt(resCfg.maxBytes) }));
 </script>
 
-<svelte:window onpointerdown={winDown} onkeydown={(e) => { if (e.key === 'Escape' && drawer) drawer = false; }} />
+<svelte:window onpointerdown={winDown} onkeydown={winKey} />
 
-<div class="af" class:is-picker={cfg.picker}>
-  {#if drawer}<div class="af-scrim" onclick={() => (drawer = false)} aria-hidden="true"></div>{/if}
-  <aside class="af-side" class:is-open={drawer} aria-label={t('sections')}>
-    <div class="af-brand">
-      <span class="af-mark" aria-hidden="true"></span>
-      <span>ApexFinder</span>
-      <button type="button" class="af-btn af-btn-icon af-btn-ghost af-only-mobile" onclick={() => (drawer = false)} aria-label={t('closeMenu')}><Icon name="x" /></button>
-    </div>
-    <nav class="af-sections">
-      {#each cfg.resources as r (r.key)}
-        <div class="af-section">
-          <button type="button" class="af-section-btn" class:is-active={r.key === resource} aria-current={r.key === resource && !folder ? 'page' : undefined}
-            onclick={() => go(r.key, '')}
-            ondragover={(e) => { if (canDrop(r.key, e)) e.preventDefault(); }}
-            ondrop={(e) => dropOn(r.key, '', e)}>
-            <Icon name={RES_ICON[r.key] ?? 'folder'} size={17} />
-            <span>{label(r.key)}</span>
+<!-- svelte-ignore a11y_no_static_element_interactions (drop target for uploads; the Upload button is the keyboard path) -->
+<div class="af" class:is-picker={cfg.picker}
+  ondragenter={areaEnter} ondragleave={areaLeave}
+  ondragover={(e) => { if (hasFiles(e) && can.upload) e.preventDefault(); }}
+  ondrop={(e) => { if (hasFiles(e)) dropOn(resource, folder, e); }}>
+  <header class="af-bar">
+    <Logo />
+    {#if cfg.resources.length > 1}
+      <div class="af-seg af-types" role="group" aria-label={t('sections')}>
+        {#each cfg.resources as r (r.key)}
+          <button type="button" class:is-on={r.key === resource} aria-pressed={r.key === resource} onclick={() => go(r.key, '')} title={label(r.key)}>
+            <Icon name={RES_ICON[r.key] ?? 'folder'} size={15} /><span class="af-hide-sm">{label(r.key)}</span>
           </button>
-          {#if r.key === resource && kids[`${r.key}|`]?.length}
-            <ul class="af-tree" role="tree" aria-label={label(r.key)}>
-              {#each kids[`${r.key}|`] as c (c.path)}
-                <Tree {ctx} resource={r.key} path={c.path} name={c.name} hasChildren={c.has_children} />
-              {/each}
-            </ul>
-          {/if}
-        </div>
-      {/each}
-    </nav>
-  </aside>
-
-  <main class="af-main">
-    <header class="af-top">
-      <button type="button" class="af-btn af-btn-icon af-btn-ghost af-only-mobile" onclick={() => (drawer = true)} aria-label={t('openMenu')}><Icon name="menu" /></button>
-      <nav class="af-crumbs" aria-label={t('location')}>
-        <ol>
-          <li>
-            <button type="button" class="af-crumb" aria-current={!folder ? 'page' : undefined} onclick={() => go(resource, '')}
-              ondragover={(e) => { if (canDrop(resource, e)) e.preventDefault(); }} ondrop={(e) => dropOn(resource, '', e)}>
-              <Icon name={RES_ICON[resource] ?? 'folder'} />{label(resource)}
-            </button>
-          </li>
-          {#each crumbs as c, i (c.path)}
-            <li>
-              <Icon name="chevron" size={14} class="af-crumb-sep" />
-              <button type="button" class="af-crumb" aria-current={i === crumbs.length - 1 ? 'page' : undefined} onclick={() => go(resource, c.path)}
-                ondragover={(e) => { if (canDrop(resource, e)) e.preventDefault(); }} ondrop={(e) => dropOn(resource, c.path, e)}>{c.name}</button>
-            </li>
-          {/each}
-        </ol>
-      </nav>
-      <div class="af-top-actions">
-        <button type="button" class="af-btn af-btn-icon af-btn-ghost" onclick={toggleTheme} aria-label={dark ? t('themeLight') : t('themeDark')} title={dark ? t('themeLight') : t('themeDark')}>
-          <Icon name={dark ? 'sun' : 'moon'} />
-        </button>
-        {#if can.create_folder}
-          <button type="button" class="af-btn" onclick={askFolder}><Icon name="folderPlus" /><span class="af-hide-sm">{t('newFolder')}</span></button>
-        {/if}
-        {#if can.upload}
-          <button type="button" class="af-btn af-btn-primary" onclick={() => fileInput.click()}><Icon name="upload" /><span class="af-hide-sm">{t('upload')}</span></button>
-        {/if}
-        <input bind:this={fileInput} type="file" multiple hidden accept={types.map((x) => '.' + x).join(',')}
-          onchange={(e) => { uploadFiles([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
-      </div>
-    </header>
-
-    <div class="af-tools">
-      <label class="af-search">
-        <Icon name="search" />
-        <input type="search" placeholder={t('search')} aria-label={t('search')} value={qInput} oninput={(e) => onSearch(e.currentTarget.value)} />
-        {#if qInput}<button type="button" class="af-btn af-btn-icon af-btn-ghost af-btn-xs" onclick={() => onSearch('')} aria-label={t('clearSearch')}><Icon name="x" size={14} /></button>{/if}
-      </label>
-      <div class="af-tools-right">
-        <select class="af-select" aria-label={t('sort')} value={sort} onchange={(e) => setSort(e.currentTarget.value)}>
-          <option value="date">{t('sortDate')}</option>
-          <option value="name">{t('sortName')}</option>
-          <option value="size">{t('sortSize')}</option>
-        </select>
-        <button type="button" class="af-btn af-btn-icon" onclick={() => setSort(sort, order === 'asc' ? 'desc' : 'asc')}
-          aria-label={order === 'asc' ? t('asc') : t('desc')} title={order === 'asc' ? t('asc') : t('desc')}>
-          <Icon name={order === 'asc' ? 'sortAsc' : 'sortDesc'} />
-        </button>
-        <div class="af-seg" role="group" aria-label={t('grid') + ' / ' + t('list')}>
-          <button type="button" class:is-on={view === 'grid'} aria-pressed={view === 'grid'} onclick={() => setView('grid')} aria-label={t('grid')} title={t('grid')}><Icon name="grid" /></button>
-          <button type="button" class:is-on={view === 'list'} aria-pressed={view === 'list'} onclick={() => setView('list')} aria-label={t('list')} title={t('list')}><Icon name="list" /></button>
-        </div>
-      </div>
-    </div>
-
-    {#if selected.size > 0}
-      <div class="af-selbar" role="toolbar" aria-label={t('selectedN', { n: selected.size })}>
-        <span class="af-selbar-count">{t('selectedN', { n: selected.size })}</span>
-        <button type="button" class="af-link" onclick={() => selected.clear()}>{t('clearSelection')}</button>
-        <span class="af-spacer"></span>
-        {#if can.move}<button type="button" class="af-btn af-btn-sm af-btn-ghost" onclick={() => askTarget('move')}><Icon name="move" />{t('moveTo')}</button>{/if}
-        {#if can.copy}<button type="button" class="af-btn af-btn-sm af-btn-ghost" onclick={() => askTarget('copy')}><Icon name="copy" />{t('copyTo')}</button>{/if}
-        {#if can.delete}<button type="button" class="af-btn af-btn-sm af-btn-ghost af-danger" onclick={askDelete}><Icon name="trash" />{t('delete')}</button>{/if}
+        {/each}
       </div>
     {/if}
+    <label class="af-search">
+      <Icon name="search" />
+      <input type="search" placeholder={t('search')} aria-label={t('search')} value={qInput} oninput={(e) => onSearch(e.currentTarget.value)} />
+      {#if qInput}<button type="button" class="af-btn af-btn-icon af-btn-ghost af-btn-xs" onclick={() => onSearch('')} aria-label={t('clearSearch')}><Icon name="x" size={14} /></button>{/if}
+    </label>
+    <select class="af-select" aria-label={t('sort')} value={`${sort}-${order}`} onchange={(e) => { const [s, o] = e.currentTarget.value.split('-'); setSort(s, o); }}>
+      {#each SORTS as [s, o, key] (key)}<option value={`${s}-${o}`}>{t(key)}</option>{/each}
+    </select>
+    <button type="button" class="af-btn af-btn-icon af-btn-ghost" onclick={() => setView(view === 'grid' ? 'list' : 'grid')}
+      aria-label={view === 'grid' ? t('list') : t('grid')} title={view === 'grid' ? t('list') : t('grid')}>
+      <Icon name={view === 'grid' ? 'list' : 'grid'} />
+    </button>
+    {#if can.create_folder}
+      <button type="button" class="af-btn af-btn-icon af-btn-ghost" onclick={askFolder} aria-label={t('newFolder')} title={t('newFolder')}><Icon name="folderPlus" /></button>
+    {/if}
+    {#if can.upload}
+      <button type="button" class="af-btn af-btn-primary" onclick={() => fileInput.click()} title={hint}><Icon name="upload" /><span class="af-hide-sm">{t('upload')}</span></button>
+    {/if}
+    <input bind:this={fileInput} type="file" multiple hidden accept={types.map((x) => '.' + x).join(',')}
+      onchange={(e) => { uploadFiles([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
+  </header>
 
-    <section class="af-content" aria-label={t('title')} class:is-dropping={dropping}
-      ondragenter={areaEnter} ondragleave={areaLeave}
-      ondragover={(e) => { if (hasFiles(e) && can.upload) e.preventDefault(); }}
-      ondrop={(e) => { if (hasFiles(e)) dropOn(resource, folder, e); }}
+  <div class="af-stage">
+    <section class="af-content" aria-label={t('title')}
       oncontextmenu={(e) => { if (e.target === e.currentTarget || e.target.classList.contains('af-items')) { e.preventDefault(); openMenu(e.clientX, e.clientY, null); } }}>
-      {#if q}<p class="af-searchnote">{t('searchIn', { folder: folder || label(resource) })}{meta ? ` · ${meta.total}` : ''}</p>{/if}
+      {#if folder || q}
+        <nav class="af-crumbs" aria-label={t('location')}>
+          <ol>
+            <li>
+              <button type="button" class="af-crumb" aria-current={!folder ? 'page' : undefined} onclick={() => go(resource, '')}
+                ondragover={(e) => { if (canDrop(resource, e)) e.preventDefault(); }} ondrop={(e) => dropOn(resource, '', e)}>{label(resource)}</button>
+            </li>
+            {#each crumbs as c, i (c.path)}
+              <li>
+                <Icon name="chevron" size={13} class="af-crumb-sep" />
+                <button type="button" class="af-crumb" aria-current={i === crumbs.length - 1 ? 'page' : undefined} onclick={() => go(resource, c.path)}
+                  ondragover={(e) => { if (canDrop(resource, e)) e.preventDefault(); }} ondrop={(e) => dropOn(resource, c.path, e)}>{c.name}</button>
+              </li>
+            {/each}
+          </ol>
+          {#if q}<span class="af-muted af-ellipsis">{t('searchIn', { folder: folder || label(resource) })}{meta ? `: ${meta.total}` : ''}</span>{/if}
+        </nav>
+      {/if}
 
       {#if loading}
         <div class="af-items af-{view}" aria-busy="true">
@@ -609,12 +566,9 @@
         </div>
       {:else if !items.length}
         <div class="af-empty">
-          <div class="af-empty-icon"><Icon name={q ? 'search' : RES_ICON[resource] ?? 'folder'} size={26} /></div>
+          <Icon name={q ? 'search' : RES_ICON[resource] ?? 'folder'} size={28} />
           <p class="af-empty-title">{q ? t('noResults', { q }) : t('emptyFolder')}</p>
-          {#if !q && can.upload}
-            <p class="af-muted">{t('emptyFolderHint')}</p>
-            <button type="button" class="af-btn af-btn-primary" onclick={() => fileInput.click()}><Icon name="upload" />{t('upload')}</button>
-          {/if}
+          {#if !q && can.upload}<p class="af-muted">{t('emptyFolderHint')}</p>{/if}
         </div>
       {:else}
         {#if view === 'list'}
@@ -628,7 +582,7 @@
               role="option" aria-selected={sel} tabindex={i === focusIdx ? 0 : -1} title={item.name}
               draggable={can.move ? 'true' : 'false'}
               ondragstart={(e) => dragStart(e, i)}
-              ondragover={item.type === 'folder' ? (e) => { if (canDrop(resource, e) && !selected.has(item.path)) { e.preventDefault(); e.currentTarget.classList.add('is-over'); } } : undefined}
+              ondragover={item.type === 'folder' ? (e) => { if (canDrop(resource, e) && !selected.has(item.path)) { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.add('is-over'); } } : undefined}
               ondragleave={(e) => e.currentTarget.classList.remove('is-over')}
               ondrop={item.type === 'folder' ? (e) => { e.currentTarget.classList.remove('is-over'); dropOn(resource, item.path, e); } : undefined}
               onclick={(e) => clickItem(e, i)}
@@ -636,24 +590,21 @@
               oncontextmenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, i); }}>
               <div class="af-thumb">
                 {#if item.type === 'folder'}
-                  <Icon name="folder" size={view === 'grid' ? 44 : 18} class="af-folder-icon" />
+                  <Icon name="folder" size={view === 'grid' ? 40 : 18} class="af-folder-icon" />
                 {:else if item.image}
                   <img src={api.thumbUrl(resource, item)} alt="" loading="lazy" draggable="false" />
                 {:else}
-                  <Icon name={isVideo(item) ? 'video' : 'doc'} size={view === 'grid' ? 34 : 18} />
+                  <Icon name={isVideo(item) ? 'video' : 'doc'} size={view === 'grid' ? 30 : 18} />
                   {#if view === 'grid'}<span class="af-ext">{item.ext}</span>{/if}
                 {/if}
                 {#if sel && view === 'grid'}<span class="af-check" aria-hidden="true"><Icon name="check" size={12} /></span>{/if}
               </div>
-              <div class="af-meta">
-                <span class="af-name">{item.name}</span>
-                {#if view === 'grid'}
-                  <span class="af-sub">{item.type === 'folder' ? t('folder') : q && item.folder ? item.folder : item.width ? `${item.width} × ${item.height}` : fmt(item.size)}</span>
-                {/if}
-              </div>
+              <span class="af-name">{item.name}</span>
               {#if view === 'list'}
-                <span class="af-col">{item.type === 'file' ? fmt(item.size) : '—'}</span>
+                <span class="af-col">{item.type === 'file' ? fmt(item.size) : ''}</span>
                 <span class="af-col">{date(item.modified_at)}</span>
+              {:else if q && item.folder}
+                <span class="af-sub">{item.folder}</span>
               {/if}
             </div>
           {/each}
@@ -664,83 +615,82 @@
           </div>
         {/if}
       {/if}
-
-      {#if dropping}
-        <div class="af-dropzone" aria-hidden="true">
-          <Icon name="upload" size={28} />
-          <p>{t('dropHere', { folder: folder || label(resource) })}</p>
-          <p class="af-muted">{hint}</p>
-        </div>
-      {/if}
     </section>
 
-    <footer class="af-status">
-      {#if cfg.picker}
-        <span class="af-muted af-hide-sm">{t('pickHint')}</span>
-        <span class="af-spacer"></span>
-        <button type="button" class="af-btn" onclick={() => window.close()}>{t('cancel')}</button>
-        <button type="button" class="af-btn af-btn-primary" disabled={!pickable.length} onclick={() => choose()}>
-          <Icon name="check" />{t('chooseN', { n: cfg.multiple ? pickable.length : Math.min(1, pickable.length) })}
-        </button>
-      {:else}
-        <span class="af-muted">{meta ? t('counts', { folders: folders.length, files: meta.total }) : ''}</span>
-        <span class="af-spacer"></span>
-        {#if can.upload}<span class="af-muted af-hide-sm af-ellipsis">{hint}</span>{/if}
-      {/if}
-    </footer>
-  </main>
-
-  <aside class="af-preview" class:is-sheet={one && !sheetHidden} aria-label={t('info')}>
     {#if one}
-      <div class="af-preview-head">
-        <h2 class="af-preview-title">{t('info')}</h2>
-        <button type="button" class="af-btn af-btn-icon af-btn-ghost af-only-mobile" onclick={() => (sheetHidden = true)} aria-label={t('close')}><Icon name="x" /></button>
-      </div>
-      <div class="af-preview-media" class:is-checker={one.image}>
-        {#if one.type === 'folder'}
-          <Icon name="folder" size={64} class="af-folder-icon" />
-        {:else if one.image}
-          <img src={api.thumbUrl(resource, one, 'm')} alt={one.name} />
-        {:else if isVideo(one)}
-          <!-- svelte-ignore a11y_media_has_caption -->
-          <video src={one.url} controls preload="metadata"></video>
-        {:else}
-          <Icon name="doc" size={56} /><span class="af-ext">{one.ext}</span>
+      <aside class="af-info" aria-label={t('info')}>
+        <button type="button" class="af-btn af-btn-icon af-btn-ghost af-info-close" onclick={() => selected.clear()} aria-label={t('close')}><Icon name="x" /></button>
+        <div class="af-info-media" class:is-checker={one.image}>
+          {#if one.type === 'folder'}
+            <Icon name="folder" size={56} class="af-folder-icon" />
+          {:else if one.image}
+            <img src={api.thumbUrl(resource, one, 'm')} alt={one.name} />
+          {:else if isVideo(one)}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video src={one.url} controls preload="metadata"></video>
+          {:else}
+            <Icon name="doc" size={48} /><span class="af-ext">{one.ext}</span>
+          {/if}
+        </div>
+        <p class="af-info-name">{one.name}</p>
+        <dl class="af-props">
+          {#if one.width}<dt>{t('dimensions')}</dt><dd>{one.width} × {one.height} px</dd>{/if}
+          {#if one.type === 'file'}<dt>{t('size')}</dt><dd>{fmt(one.size)}</dd>{/if}
+          <dt>{t('modified')}</dt><dd>{date(one.modified_at)}</dd>
+          {#if one.path.includes('/')}<dt>{t('location')}</dt><dd class="af-break">{parentOf(one.path)}</dd>{/if}
+        </dl>
+        {#if one.type === 'file'}
+          <div class="af-urlbox">
+            <input class="af-input" readonly value={one.url} aria-label="URL" onfocus={(e) => e.currentTarget.select()} />
+            <button type="button" class="af-btn af-btn-icon" onclick={() => copy(one.url)} aria-label={t('copyUrl')} title={t('copyUrl')}><Icon name="link" /></button>
+          </div>
         {/if}
-      </div>
-      <p class="af-preview-name">{one.name}</p>
-      <dl class="af-props">
-        <dt>{t('type')}</dt><dd>{one.type === 'folder' ? t('folder') : one.ext.toUpperCase()}</dd>
-        {#if one.type === 'file'}<dt>{t('size')}</dt><dd>{fmt(one.size)}</dd>{/if}
-        {#if one.width}<dt>{t('dimensions')}</dt><dd>{one.width} × {one.height} px</dd>{/if}
-        <dt>{t('modified')}</dt><dd>{date(one.modified_at)}</dd>
-        <dt>{t('location')}</dt><dd class="af-break">{label(resource)}{one.path.includes('/') ? ' / ' + parentOf(one.path).replaceAll('/', ' / ') : ''}</dd>
-      </dl>
-      {#if one.type === 'file'}
-        <div class="af-urlbox">
-          <input class="af-input" readonly value={one.url} aria-label="URL" onfocus={(e) => e.currentTarget.select()} />
-          <button type="button" class="af-btn af-btn-icon" onclick={() => copy(one.url)} aria-label={t('copyUrl')} title={t('copyUrl')}><Icon name="link" /></button>
+        <div class="af-info-actions">
+          {#if one.type === 'folder'}
+            <button type="button" class="af-btn" onclick={() => go(resource, one.path)}><Icon name="folder" />{t('open')}</button>
+          {:else}
+            {#if one.image && can.edit}<button type="button" class="af-btn" onclick={() => (dialog = { kind: 'editor', file: one })}><Icon name="crop" />{t('edit')}</button>{/if}
+            <a class="af-btn" href={one.url} target="_blank" rel="noopener"><Icon name="external" />{t('openNew')}</a>
+          {/if}
+          {#if can.rename}<button type="button" class="af-btn" onclick={() => askRename(one)}><Icon name="pencil" />{t('rename')}</button>{/if}
         </div>
-        <div class="af-preview-actions">
-          {#if cfg.picker}<button type="button" class="af-btn af-btn-primary" onclick={() => choose([one])}><Icon name="check" />{t('choose')}</button>{/if}
-          {#if one.image && can.edit}<button type="button" class="af-btn" onclick={() => (dialog = { kind: 'editor', file: one })}><Icon name="crop" />{t('edit')}</button>{/if}
-          <a class="af-btn" href={one.url} target="_blank" rel="noopener"><Icon name="external" />{t('openNew')}</a>
-        </div>
-      {:else}
-        <div class="af-preview-actions"><button type="button" class="af-btn" onclick={() => go(resource, one.path)}><Icon name="folder" />{t('open')}</button></div>
-      {/if}
-    {:else if selItems.length > 1}
-      <div class="af-preview-empty">
-        <Icon name="copy" size={28} />
-        <p>{t('multiSelected', { n: selItems.length, size: fmt(totalSize) })}</p>
-      </div>
-    {:else}
-      <div class="af-preview-empty">
-        <Icon name="info" size={28} />
-        <p>{t('nothingSelected')}</p>
-      </div>
+      </aside>
     {/if}
-  </aside>
+  </div>
+
+  <footer class="af-foot">
+    {#if uploads.length}
+      <div class="af-upbar" role="progressbar" aria-label={t('uploading', { done: upDone, total: uploads.length })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(upProgress * 100)}>
+        <span style:width="{upProgress * 100}%"></span>
+      </div>
+      <span class="af-foot-text">{t('uploading', { done: upDone, total: uploads.length })}</span>
+      <span class="af-muted af-num">{Math.round(upProgress * 100)}%</span>
+    {:else if selected.size}
+      <span class="af-foot-text af-ellipsis">{one ? one.name : t('selectedN', { n: selected.size })}</span>
+      <span class="af-muted af-num af-hide-sm">{one ? (one.width ? `${one.width} × ${one.height}` : fmt(one.size)) : fmt(totalSize)}</span>
+      {#if can.move}<button type="button" class="af-btn af-btn-icon af-btn-ghost" onclick={() => askTarget('move')} aria-label={t('moveTo')} title={t('moveTo')}><Icon name="move" /></button>{/if}
+      {#if can.copy}<button type="button" class="af-btn af-btn-icon af-btn-ghost" onclick={() => askTarget('copy')} aria-label={t('copyTo')} title={t('copyTo')}><Icon name="copy" /></button>{/if}
+      {#if can.delete}<button type="button" class="af-btn af-btn-icon af-btn-ghost af-danger" onclick={askDelete} aria-label={t('delete')} title={t('delete')}><Icon name="trash" /></button>{/if}
+      <button type="button" class="af-btn af-btn-icon af-btn-ghost" onclick={() => selected.clear()} aria-label={t('clearSelection')} title={t('clearSelection')}><Icon name="x" /></button>
+    {:else if !cfg.picker && meta}
+      <span class="af-muted">{t('counts', { folders: folders.length, files: meta.total })}</span>
+    {/if}
+    <span class="af-spacer"></span>
+    {#if cfg.picker}
+      <button type="button" class="af-btn af-btn-ghost" onclick={() => window.close()}>{t('cancel')}</button>
+      <button type="button" class="af-btn af-btn-primary" disabled={!pickable.length} onclick={() => choose()}>
+        {cfg.multiple && pickable.length > 1 ? t('chooseN', { n: pickable.length }) : t('choose')}
+      </button>
+    {/if}
+  </footer>
+
+  {#if dropping}
+    <div class="af-dropzone" aria-hidden="true">
+      <Icon name="upload" size={28} />
+      <p>{t('dropHere', { folder: folder || label(resource) })}</p>
+      <p class="af-muted">{hint}</p>
+    </div>
+  {/if}
 </div>
 
 {#if menu}
@@ -812,29 +762,6 @@
         </div>
       </form>
     {/if}
-  </div>
-{/if}
-
-{#if uploadsOpen && uploads.length}
-  <div class="af-uploads" role="region" aria-label={t('uploadsTitle')}>
-    <div class="af-uploads-head">
-      <strong>{pumping || upDone < uploads.length ? t('uploading', { done: upDone, total: uploads.length }) : t('uploadsTitle')}</strong>
-      <button type="button" class="af-btn af-btn-icon af-btn-ghost af-btn-xs" onclick={clearUploads} aria-label={t('close')}><Icon name="x" size={14} /></button>
-    </div>
-    <ul>
-      {#each uploads as u (u.id)}
-        <li class="af-up is-{u.status}">
-          <div class="af-up-row">
-            <span class="af-name">{u.name}</span>
-            <span class="af-up-state">
-              {#if u.status === 'done'}<Icon name="check" size={14} />{:else if u.status === 'error'}{t('failed')}{:else if u.status === 'wait'}{t('waiting')}{:else}{Math.round(u.progress * 100)}%{/if}
-            </span>
-          </div>
-          {#if u.status === 'error'}<p class="af-up-error">{u.error}</p>
-          {:else}<div class="af-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(u.progress * 100)}><span style:width="{u.progress * 100}%"></span></div>{/if}
-        </li>
-      {/each}
-    </ul>
   </div>
 {/if}
 
